@@ -124,8 +124,8 @@ $ SiNPle -h
 ```
 in your terminal. You will see a header containing information about the version:
 ```
-This is SiNPle version 1.2.1-159 [22-Sep-2026]
- compiled against: BiOCamLib version 1.3.4-1057 [21-Sep-2026]
+This is SiNPle version 1.2.2-173 [06-Oct-2026]
+ compiled against: BiOCamLib version 1.3.4-1091 [06-Oct-2026]
  (c) 2017-2019 Luca Ferretti <luca.ferretti@gmail.com>
      2017-2019 Chandana Tennakoon <drcyber@gmail.com>
      2017-2026 Paolo Ribeca <paolo.ribeca@gmail.com>
