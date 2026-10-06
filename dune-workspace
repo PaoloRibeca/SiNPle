@@ -1,0 +1,13 @@
+(lang dune 3.0)
+
+; Every profile compiles all the code built here with -O3: the OCaml with flambda's, and any C or
+; C++ with the C compiler's, whose default is otherwise the switch's own C flags -- which end in
+; -Os on a musl switch.  That covers the library as well as the executable, and the vendored
+; BiOCamLib too: an env stanza in a dune file stops at the boundary of its own project, which is
+; why this is set for the whole workspace instead.  Where SiNPle is itself vendored, the outer
+; workspace's file is the one read, not this
+(env
+ (_
+  (ocamlopt_flags (:standard -O3))
+  (c_flags (:standard -O3))
+  (cxx_flags (:standard -O3))))

@@ -229,7 +229,7 @@ include (
             0)
         res;
       { seq = pileup.Pileup.seq; pos = pileup.Pileup.pos; refr = pileup.Pileup.refr; info = res }
-    let to_sinple { seq; pos; info } =
+    let to_sinple { seq; pos; info; _ } =
       let res = Buffer.create 512 in
       Buffer.add_string res (Printf.sprintf "%s\t%d" seq pos);
       Array.iter
