@@ -4,7 +4,8 @@
     The SiNPle command: calls the model on every position of its input, which is
     an mpileup, as samtools mpileup writes it, or, with --map, what gem3-mapper
     -F MAP wrote for the reads mapped to a reference, walked against that
-    reference directly.
+    reference directly.  The positions are called in parallel, a chunk of
+    consecutive positions at a time, and written in their order.
 
     This program was designed and developed by the author(s),
     with the assistance of the following AI tool(s):
@@ -108,6 +109,7 @@ module Defaults =
     let error_rate_indel_short = 1.e-5
     let error_rate_indel_long = 1.e-6
     let strandedness = Strandedness.Both
+    let threads = Processes.Parallel.get_nproc ()
   end
 
 module Params =
@@ -131,6 +133,7 @@ module Params =
     let error_rate_indel_short = ref Defaults.error_rate_indel_short
     let error_rate_indel_long = ref Defaults.error_rate_indel_long
     let strandedness = ref Defaults.strandedness
+    let threads = ref Defaults.threads
   end
 
 let authors = [
@@ -256,6 +259,14 @@ let () =
       TA.Default (fun () -> !Params.vcf_sample),
       (fun _ -> Params.vcf_sample := TA.get_parameter ());
     TA.make_separator "Miscellaneous";
+    (* No short form: -t is the diversity prior's *)
+    [ "--threads" ],
+      Some "<positive_integer>",
+      [ "number of processes calling the positions, each taking chunks of";
+        "consecutive positions in turn. The output is the same whatever the";
+        "number" ],
+      TA.Detected (string_of_int Defaults.threads |> Fun.const, "nproc"),
+      (fun _ -> Params.threads := TA.get_parameter_int_pos ());
     [ "-v"; "--verbose" ],
       None,
       [ "set verbose execution" ],
@@ -330,30 +341,96 @@ let () =
         ~parameters ~sample:!Params.vcf_sample ()
         |> output_string oc)
     vcf_oc;
-  let positions = ref 0 in
-  let call pileup =
-    incr positions;
-    let genotype = Genotype.from_pileup pileup parameters in
-    Option.iter (fun oc -> Genotype.to_sinple genotype |> Printf.fprintf oc "%s\n") sinple_oc;
-    Option.iter
-      (fun oc ->
-        VCF.record ~min_posterior:!Params.vcf_min_posterior genotype
-          |> Option.iter (Printf.fprintf oc "%s\n"))
-      vcf_oc in
+  (* THE POSITIONS ARE CALLED IN PARALLEL, a chunk of consecutive positions at a time: a worker
+      turns a chunk into the text each output gets, and the chunks are written in their order, so
+      what comes out is what one process calling every position in turn would write.  Two formats
+      sharing one channel get a single text, each position's table line followed by its record *)
+  let shared = match sinple_oc, vcf_oc with Some s, Some v -> s == v | _ -> false in
+  let call_chunk iter =
+    let called = ref 0 and sinple = Buffer.create 65536 in
+    let vcf = if shared then sinple else Buffer.create 65536 in
+    iter
+      (fun pileup ->
+        incr called;
+        let genotype = Genotype.from_pileup pileup parameters in
+        if Option.is_some sinple_oc then begin
+          Buffer.add_string sinple (Genotype.to_sinple genotype);
+          Buffer.add_char sinple '\n'
+        end;
+        if Option.is_some vcf_oc then
+          VCF.record ~min_posterior:!Params.vcf_min_posterior genotype
+          |> Option.iter (fun record -> Buffer.add_string vcf record; Buffer.add_char vcf '\n'));
+    !called, Buffer.contents sinple, if shared then "" else Buffer.contents vcf
+  and positions = ref 0 in
+  let write (called, sinple, vcf) =
+    positions := !positions + called;
+    Option.iter (fun oc -> output_string oc sinple) sinple_oc;
+    if not shared then
+      Option.iter (fun oc -> output_string oc vcf) vcf_oc in
+  (* What a worker gets at a time: an mpileup's lines up to a budget of bytes, at least one, since
+      a line holds a base and a quality for every read over its position and its cost follows its
+      length; or this many of the walker's positions, each already counted.  And how many of the
+      walker's positions are gathered before they are called *)
+  let chunk_bytes = 262_144 and chunk_positions = 1_000 and batch_positions = 100_000 in
   begin match reference with
   | None ->
-    begin try
-      while true do
-        Pileup.from_mpileup_line ?strand (input_line input) |> call
-      done
-    with End_of_file ->
-      ()
-    end
+    let eof = ref false in
+    Processes.Parallel.process_stream_chunkwise
+      (fun () ->
+        if !eof then
+          raise End_of_file;
+        let lines = ref [] and bytes = ref 0 in
+        begin try
+          while !bytes < chunk_bytes do
+            let line = input_line input in
+            List.accum lines line;
+            bytes := !bytes + String.length line
+          done
+        with End_of_file ->
+          eof := true
+        end;
+        if !lines = [] then
+          raise End_of_file;
+        List.rev !lines)
+      (fun lines ->
+        call_chunk (fun call ->
+          List.iter (fun line -> Pileup.from_mpileup_line ?strand line |> call) lines))
+      write !Params.threads
   | Some reference ->
+    (* The walker hands its positions over, in order, only once it has read the whole input, and
+        through a callback: they are gathered into batches, each called by a parallel section of
+        its own.  The workers find a batch in what they were forked with, so all a chunk needs to
+        send them is where it begins and ends *)
+    let batch = ref [] and batched = ref 0 in
+    let call_batch () =
+      if !batched > 0 then begin
+        let summaries = Array.of_list (List.rev !batch) in
+        batch := [];
+        batched := 0;
+        let n = Array.length summaries and next = ref 0 in
+        Processes.Parallel.process_stream_chunkwise
+          (fun () ->
+            if !next >= n then
+              raise End_of_file;
+            let lo = !next in
+            next := min n (lo + chunk_positions);
+            lo, !next)
+          (fun (lo, hi) ->
+            call_chunk (fun call ->
+              for i = lo to hi - 1 do
+                Pileup.of_summary summaries.(i) |> call
+              done))
+          write !Params.threads
+      end in
     Mpileup.Gem.iter ~qualities:true ~strata:!Params.strata ?strand
       ~path:(if !Params.input_file = "" then "-" else !Params.input_file) ~reference
-      (fun summary -> Pileup.of_summary summary |> call)
-      input
+      (fun summary ->
+        List.accum batch summary;
+        incr batched;
+        if !batched >= batch_positions then
+          call_batch ())
+      input;
+    call_batch ()
   end;
   if !Params.input_file <> "" then
     close_in input;
