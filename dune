@@ -1,4 +1,3 @@
-; BiOCamLib is vendored: its code is compiled like any other, with the flags
-; dune-workspace sets, but its warnings belong to its own repository and are not
-; reported here, and aliases such as @check do not descend into it
-(vendored_dirs BiOCamLib)
+; No (vendored_dirs BiOCamLib) here, unlike the other repositories of the family: NINJA vendors
+; SiNPle and marks SiNPle/BiOCamLib as data-only, so as not to define BiOCamLib twice, and dune
+; refuses a directory marked both ways
