@@ -1,3 +1,5 @@
 [submodule "BiOCamLib"]
 	path = BiOCamLib
 	url = ../BiOCamLib.git
+	branch = main
+	update = merge
