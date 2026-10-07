@@ -368,15 +368,12 @@ let () =
     Option.iter (fun oc -> output_string oc sinple) sinple_oc;
     if not shared then
       Option.iter (fun oc -> output_string oc vcf) vcf_oc in
-  (* What a worker gets at a time: an mpileup's lines up to a budget of bytes, at least one, since
-      a line holds a base and a quality for every read over its position and its cost follows its
-      length; or this many of the walker's positions, each already counted.  And how many of the
-      walker's positions are gathered before they are called: a position's summary, its qualities
-      counted, takes a few kilobytes, so that a batch is some tens of megabytes *)
-  let chunk_bytes = 262_144 and chunk_positions = 1_000 and batch_positions = 20_000 in
   begin match reference with
   | None ->
-    let eof = ref false in
+    (* What a worker gets at a time: an mpileup's lines up to a budget of bytes, at least one, since
+        a line holds a base and a quality for every read over its position and its cost follows its
+        length *)
+    let chunk_bytes = 262_144 and eof = ref false in
     Processes.Parallel.process_stream_chunkwise
       (fun () ->
         if !eof then
@@ -399,41 +396,15 @@ let () =
           List.iter (fun line -> Pileup.from_mpileup_line ?strand line |> call) lines))
       write !Params.threads
   | Some reference ->
-    (* The walker hands its positions over, in order, only once it has read the whole input, and
-        through a callback: they are gathered into batches, each called by a parallel section of
-        its own.  The workers find a batch in what they were forked with, so all a chunk needs to
-        send them is where it begins and ends.  The input is read by as many processes *)
-    let batch = ref [] and batched = ref 0 in
-    let call_batch () =
-      if !batched > 0 then begin
-        let summaries = Array.of_list (List.rev !batch) in
-        batch := [];
-        batched := 0;
-        let n = Array.length summaries and next = ref 0 in
-        Processes.Parallel.process_stream_chunkwise
-          (fun () ->
-            if !next >= n then
-              raise End_of_file;
-            let lo = !next in
-            next := min n (lo + chunk_positions);
-            lo, !next)
-          (fun (lo, hi) ->
-            call_chunk (fun call ->
-              for i = lo to hi - 1 do
-                Pileup.of_summary summaries.(i) |> call
-              done))
-          write !Params.threads
-      end in
-    Mpileup.Gem.iter ~qualities:true ~strata:!Params.strata ?strand
+    (* What a worker gets at a time is a stretch of the reference, whose positions it counts from
+        the walker's placements before calling them.  The input is read by as many processes *)
+    Mpileup.Gem.process_chunkwise ~qualities:true ~strata:!Params.strata ?strand
       ~path:(if !Params.input_file = "" then "-" else !Params.input_file)
       ~threads:!Params.threads ~reference
-      (fun summary ->
-        List.accum batch summary;
-        incr batched;
-        if !batched >= batch_positions then
-          call_batch ())
-      input;
-    call_batch ()
+      (fun summaries ->
+        call_chunk (fun call ->
+          Array.iter (fun summary -> Pileup.of_summary summary |> call) summaries))
+      write input
   end;
   if !Params.input_file <> "" then
     close_in input;
