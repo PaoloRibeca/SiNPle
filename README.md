@@ -173,7 +173,7 @@ SiNPle [OPTIONS]
 
 | Option | Argument(s) | Effect | Note(s) |
 |-|-|-|-|
-| `--threads` | _positive\_integer_ |  number of processes calling the positions, each taking chunks of consecutive positions in turn\. The output is the same whatever the number | <ins>default=<mark>_nproc_</mark></ins> |
+| `--threads` | _positive\_integer_ |  number of processes calling the positions, each taking chunks of consecutive positions in turn, and with the `gem` input format first reading the input, each parsing a block of lines in turn\. The output is the same whatever the number | <ins>default=<mark>_nproc_</mark></ins> |
 | `-v`<br>`--verbose` |  |  set verbose execution | <ins>default=<mark>_false_</mark></ins> |
 | `-V`<br>`--version` |  |  print version and exit |  |
 | `-h`<br>`--help` |  |  print syntax and exit |  |

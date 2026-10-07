@@ -263,8 +263,9 @@ let () =
     [ "--threads" ],
       Some "<positive_integer>",
       [ "number of processes calling the positions, each taking chunks of";
-        "consecutive positions in turn. The output is the same whatever the";
-        "number" ],
+        "consecutive positions in turn, and with the 'gem' input format first";
+        "reading the input, each parsing a block of lines in turn. The output";
+        "is the same whatever the number" ],
       TA.Detected (string_of_int Defaults.threads |> Fun.const, "nproc"),
       (fun _ -> Params.threads := TA.get_parameter_int_pos ());
     [ "-v"; "--verbose" ],
@@ -370,8 +371,9 @@ let () =
   (* What a worker gets at a time: an mpileup's lines up to a budget of bytes, at least one, since
       a line holds a base and a quality for every read over its position and its cost follows its
       length; or this many of the walker's positions, each already counted.  And how many of the
-      walker's positions are gathered before they are called *)
-  let chunk_bytes = 262_144 and chunk_positions = 1_000 and batch_positions = 100_000 in
+      walker's positions are gathered before they are called: a position's summary, its qualities
+      counted, takes a few kilobytes, so that a batch is some tens of megabytes *)
+  let chunk_bytes = 262_144 and chunk_positions = 1_000 and batch_positions = 20_000 in
   begin match reference with
   | None ->
     let eof = ref false in
@@ -400,7 +402,7 @@ let () =
     (* The walker hands its positions over, in order, only once it has read the whole input, and
         through a callback: they are gathered into batches, each called by a parallel section of
         its own.  The workers find a batch in what they were forked with, so all a chunk needs to
-        send them is where it begins and ends *)
+        send them is where it begins and ends.  The input is read by as many processes *)
     let batch = ref [] and batched = ref 0 in
     let call_batch () =
       if !batched > 0 then begin
@@ -423,7 +425,8 @@ let () =
           write !Params.threads
       end in
     Mpileup.Gem.iter ~qualities:true ~strata:!Params.strata ?strand
-      ~path:(if !Params.input_file = "" then "-" else !Params.input_file) ~reference
+      ~path:(if !Params.input_file = "" then "-" else !Params.input_file)
+      ~threads:!Params.threads ~reference
       (fun summary ->
         List.accum batch summary;
         incr batched;
